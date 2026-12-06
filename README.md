@@ -29,8 +29,34 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
+## Deploy on Cloudflare Workers with OpenNext
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Use Node.js 22.12 or newer.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Install dependencies and authenticate with Cloudflare once:
+
+```bash
+npm ci
+npx wrangler login
+```
+
+Keep using `npm run dev` for local Next.js development. DuckDB's worker and
+WebAssembly files are fetched from the version-pinned jsDelivr package URL; local
+development and production therefore need access to `cdn.jsdelivr.net` and
+`extensions.duckdb.org`.
+
+Validate the Cloudflare Worker build without publishing it:
+
+```bash
+npm run preview
+npm run validate:cloudflare
+```
+
+Deploy to Cloudflare Workers:
+
+```bash
+npm run deploy
+```
+
+The worker name is `parquet-convertor` in `wrangler.jsonc`. Change that value if
+you want a different Cloudflare Worker name.

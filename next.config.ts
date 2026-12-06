@@ -1,13 +1,30 @@
 import type { NextConfig } from "next";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 const isDevelopment = process.env.NODE_ENV === "development";
+const duckdbVersion = (
+  JSON.parse(
+    readFileSync(
+      join(
+        process.cwd(),
+        "node_modules",
+        "@duckdb",
+        "duckdb-wasm",
+        "package.json"
+      ),
+      "utf8"
+    )
+  ) as { version: string }
+).version;
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDevelopment ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  `connect-src 'self' https://extensions.duckdb.org${isDevelopment ? " ws: wss:" : ""}`,
+  `connect-src 'self' https://extensions.duckdb.org https://cdn.jsdelivr.net${isDevelopment ? " ws: wss:" : ""}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -32,8 +49,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  env: {
+    NEXT_PUBLIC_DUCKDB_WASM_VERSION: duckdbVersion,
+  },
+  cacheComponents: isDevelopment,
+  partialPrefetching: isDevelopment,
   async headers() {
     return [
       {
@@ -53,3 +73,4 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+initOpenNextCloudflareForDev();

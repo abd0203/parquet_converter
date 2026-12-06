@@ -14,6 +14,7 @@ const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 const MAX_DUCKDB_MEMORY_MB = 512;
 const QUERY_TIMEOUT_SECONDS = 30;
 const QUERY_TIMEOUT_MS = QUERY_TIMEOUT_SECONDS * 1000;
+const DUCKDB_ASSET_BASE_URL = `https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@${process.env.NEXT_PUBLIC_DUCKDB_WASM_VERSION}/dist`;
 type RowLimit = (typeof ROW_LIMITS)[number];
 type ExportFormat = "csv" | "json";
 
@@ -48,6 +49,7 @@ type DatabaseSession = {
   db: AsyncDuckDB;
   connection: AsyncDuckDBConnection;
   worker: Worker;
+  workerScriptObjectUrl: string;
 };
 
 function validateReadOnlyQuery(sql: string): string | null {
@@ -215,7 +217,8 @@ function rowsFromResult(
 async function closeDatabaseResources(
   connection?: AsyncDuckDBConnection,
   db?: AsyncDuckDB,
-  worker?: Worker
+  worker?: Worker,
+  workerScriptObjectUrl?: string
 ) {
   const errors: string[] = [];
 
@@ -235,11 +238,19 @@ async function closeDatabaseResources(
     );
   }
 
-  worker?.terminate();
+  terminateDuckDBWorker(worker, workerScriptObjectUrl);
 
   if (errors.length > 0) {
     throw new Error(errors.join(" "));
   }
+}
+
+function terminateDuckDBWorker(
+  worker?: Worker,
+  workerScriptObjectUrl?: string
+) {
+  worker?.terminate();
+  if (workerScriptObjectUrl) URL.revokeObjectURL(workerScriptObjectUrl);
 }
 
 function quoteSqlIdentifier(identifier: string) {
@@ -296,7 +307,8 @@ export default function ParquetViewer() {
         void closeDatabaseResources(
           session.connection,
           session.db,
-          session.worker
+          session.worker,
+          session.workerScriptObjectUrl
         ).catch((closeError: unknown) => {
           console.error("Failed to clean up DuckDB.", closeError);
         });
@@ -335,6 +347,7 @@ export default function ParquetViewer() {
     let db: AsyncDuckDB | undefined;
     let connection: AsyncDuckDBConnection | undefined;
     let worker: Worker | undefined;
+    let workerScriptObjectUrl: string | undefined;
     let keepSession = false;
 
     try {
@@ -344,21 +357,26 @@ export default function ParquetViewer() {
         await closeDatabaseResources(
           existingSession.connection,
           existingSession.db,
-          existingSession.worker
+          existingSession.worker,
+          existingSession.workerScriptObjectUrl
         );
       }
 
       const duckdb = await import("@duckdb/duckdb-wasm");
-      const workerUrl = new URL(
-        "/duckdb/duckdb-browser-eh.worker.js",
-        window.location.origin
-      );
-      const wasmUrl = new URL(
-        "/duckdb/duckdb-eh.wasm",
-        window.location.origin
-      ).href;
+      const workerAssetUrl = `${DUCKDB_ASSET_BASE_URL}/duckdb-browser-eh.worker.js`;
+      const wasmUrl = `${DUCKDB_ASSET_BASE_URL}/duckdb-eh.wasm`;
+      const workerResponse = await fetch(workerAssetUrl);
+      if (!workerResponse.ok) {
+        throw new Error(
+          `Unable to load the DuckDB worker (${workerResponse.status}).`
+        );
+      }
 
-      worker = new Worker(workerUrl);
+      const workerSource = await workerResponse.text();
+      workerScriptObjectUrl = URL.createObjectURL(
+        new Blob([workerSource], { type: "text/javascript" })
+      );
+      worker = new Worker(workerScriptObjectUrl);
       const logger = new duckdb.ConsoleLogger();
       db = new duckdb.AsyncDuckDB(logger, worker);
 
@@ -400,14 +418,15 @@ export default function ParquetViewer() {
         }))
       );
       setRows(rowsFromResult(result));
-      databaseRef.current = { db, connection, worker };
+      databaseRef.current = { db, connection, worker, workerScriptObjectUrl };
       setSessionAvailable(true);
       keepSession = true;
     } catch (err) {
       console.error(err);
       if (err instanceof DuckDBQueryTimeoutError) {
-        worker?.terminate();
+        terminateDuckDBWorker(worker, workerScriptObjectUrl);
         worker = undefined;
+        workerScriptObjectUrl = undefined;
         db = undefined;
         connection = undefined;
       }
@@ -421,7 +440,12 @@ export default function ParquetViewer() {
     } finally {
       if (!keepSession) {
         try {
-          await closeDatabaseResources(connection, db, worker);
+          await closeDatabaseResources(
+            connection,
+            db,
+            worker,
+            workerScriptObjectUrl
+          );
         } catch (closeError) {
           console.error("Failed to clean up DuckDB.", closeError);
           setError((current) =>
@@ -472,7 +496,10 @@ export default function ParquetViewer() {
       console.error(err);
       if (err instanceof DuckDBQueryTimeoutError) {
         databaseRef.current = null;
-        session.worker.terminate();
+        terminateDuckDBWorker(
+          session.worker,
+          session.workerScriptObjectUrl
+        );
         setSessionAvailable(false);
       }
       setQueryError(
@@ -532,7 +559,10 @@ export default function ParquetViewer() {
       console.error(err);
       if (err instanceof DuckDBQueryTimeoutError) {
         databaseRef.current = null;
-        session.worker.terminate();
+        terminateDuckDBWorker(
+          session.worker,
+          session.workerScriptObjectUrl
+        );
         setSessionAvailable(false);
         sessionTerminated = true;
       }
