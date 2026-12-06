@@ -58,5 +58,5 @@ Deploy to Cloudflare Workers:
 npm run deploy
 ```
 
-The worker name is `parquet-convertor` in `wrangler.jsonc`. Change that value if
+The worker name is `parquet-converter` in `wrangler.jsonc`. Change that value if
 you want a different Cloudflare Worker name.
